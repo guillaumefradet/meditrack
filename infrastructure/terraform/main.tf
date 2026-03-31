@@ -1,0 +1,158 @@
+
+#Locals
+locals {
+  component_name = "${var.project_name}-${random_string.random.result}"
+}
+
+#Provider ramdom string
+resource "random_string" "random" {
+  special = false
+  length  = 10
+  upper   = false
+}
+
+##### RESEAU #####
+#Création du VPC
+resource "aws_vpc" "main" {
+  cidr_block       = "10.0.0.0/16"
+  instance_tenancy = "default"
+
+  tags = {
+    Name = "${local.component_name}-vpc"
+  }
+}
+
+# Création du subnet
+resource "aws_subnet" "main" {
+  vpc_id     = aws_vpc.main.id
+  cidr_block = "10.0.1.0/24"
+
+  tags = {
+    Name = "${local.component_name}-subnet"
+  }
+}
+
+
+##### STOCKAGE #####
+//Création du bucket S3
+resource "aws_s3_bucket" "website_bucket" {
+  bucket = "s3-${local.component_name}"
+
+  force_destroy = true
+}
+
+resource "aws_s3_bucket_website_configuration" "website_bucket_website" {
+  bucket = aws_s3_bucket.website_bucket.id
+
+  index_document {
+    suffix = "index.html"
+  }
+  depends_on = [aws_s3_bucket_public_access_block.website_bucket_block]
+}
+
+#Ici c'est la qu'on définit qu'on block les requête public sur le bucket
+resource "aws_s3_bucket_public_access_block" "website_bucket_block" {
+  bucket = aws_s3_bucket.website_bucket.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+##### CloudFront #####
+# OAI permettant à CloudFront d'accédé a notre bucket 
+resource "aws_cloudfront_origin_access_identity" "oai" {
+  comment = "OAI for MediTrack Bucket"
+}
+
+# Policy autorisant uniquement Cloudfront à lire les fichiers du bucket
+data "aws_iam_policy_document" "s3_policy" {
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.website_bucket.arn}/*"]
+
+    principals {
+      type        = "AWS"
+      identifiers = [aws_cloudfront_origin_access_identity.oai.iam_arn]
+    }
+  }
+}
+
+# Attachement de la policy a notre bucket
+resource "aws_s3_bucket_policy" "static_website_bucket_policy" {
+  depends_on = [aws_s3_bucket.website_bucket, aws_s3_bucket_website_configuration.website_bucket_website]
+  bucket     = aws_s3_bucket.website_bucket.id
+  policy     = data.aws_iam_policy_document.s3_policy.json
+}
+
+# Config de la distribution CloudFront
+resource "aws_cloudfront_distribution" "cdn" {
+  origin {
+    domain_name = aws_s3_bucket.website_bucket.bucket_regional_domain_name
+    origin_id   = aws_s3_bucket.website_bucket.id
+
+    s3_origin_config {
+      origin_access_identity = aws_cloudfront_origin_access_identity.oai.cloudfront_access_identity_path
+    }
+  }
+
+  enabled             = true
+  is_ipv6_enabled     = true
+  default_root_object = "index.html"
+
+  default_cache_behavior {
+    allowed_methods        = ["GET", "HEAD"]
+    cached_methods         = ["GET", "HEAD"]
+    target_origin_id       = aws_s3_bucket.website_bucket.id
+    viewer_protocol_policy = "redirect-to-https"
+
+    forwarded_values {
+      query_string = false
+      cookies { forward = "none" }
+    }
+
+    min_ttl     = 0
+    default_ttl = 3600
+    max_ttl     = 86400
+  }
+
+  price_class = "PriceClass_100"
+
+  viewer_certificate {
+    cloudfront_default_certificate = true
+  }
+
+  restrictions {
+    geo_restriction { restriction_type = "none" }
+  }
+
+  tags = { Name = "${local.component_name}-cdn" }
+}
+##### INSTANCE #####
+#Création de l'EC2
+data "aws_ami" "ubuntu" {
+  most_recent = true
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+
+  owners = ["099720109477"] # Canonical
+}
+
+resource "aws_instance" "web" {
+  ami           = data.aws_ami.ubuntu.id
+  instance_type = "t2.micro"
+  subnet_id     = aws_subnet.main.id
+
+  tags = {
+    Name = "${local.component_name}-ec2"
+  }
+}
