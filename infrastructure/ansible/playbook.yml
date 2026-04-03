@@ -87,7 +87,23 @@
       community.general.ufw:
         state: enabled
       when: not ansible_check_mode
-      
+
+    #Deploiement du site
+    - name: Ensure frontend docroot exists
+      file:
+        path: "{{ root_dir }}"
+        state: directory
+        owner: www-data
+        group: www-data
+        mode: "0755"
+
+    - name: Copy website files
+      copy:
+        src: ../../site/
+        dest: "{{ root_dir }}"
+        owner: www-data
+        group: www-data
+        mode: "0644"
   vars:
     user: "ubuntu"
     server_name: "_"
