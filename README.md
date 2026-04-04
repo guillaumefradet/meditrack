@@ -60,7 +60,7 @@ Et renseigner le path de votre clef ssh.
 ```ini
 [servers]
  <IP_PUBLIQUE_EC2>
- ansible_ssh_private_key_file=<VOTRE_CLEF_SSH_PUBLIQUE>
+ ansible_ssh_private_key_file=<CHEMIN_CLEF_SSH_PRIVEE>
 ```
 
 La configuration peut alors être appliquée via la commande ansible suivante:
