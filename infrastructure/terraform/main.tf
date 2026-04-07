@@ -225,6 +225,10 @@ resource "aws_s3_object" "website" {
 }
 
 ##### INSTANCE #####
+#Chiffrement ebs sur l'ensemble de nos volumes
+resource "aws_ebs_encryption_by_default" "enabled" {
+  enabled = true
+}
 #Clef ssh pour connexion Ansible
 resource "aws_key_pair" "meditrack" {
   key_name   = "${local.component_name}-key"
